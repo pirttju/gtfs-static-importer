@@ -4,7 +4,6 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 
-/// JSONB schema stored in `meta.feeds.auth_headers`.
 /// Maps HTTP header names -> secret reference definitions.
 pub type HeaderAuthConfig = HashMap<String, HeaderSource>;
 
@@ -27,6 +26,69 @@ pub enum HeaderSource {
     Plain {
         value: String,
     },
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeedEndpoint {
+    Static,
+    TripUpdates,
+    VehiclePositions,
+    Alerts,
+}
+
+/// Scoped auth header configuration stored in `meta.feeds.auth_headers`.
+///
+/// Fallback precedence:
+/// - `Static`:           `static` -> `default`
+/// - `TripUpdates`:      `trip_updates` -> `realtime` -> `default`
+/// - `VehiclePositions`: `vehicle_positions` -> `realtime` -> `default`
+/// - `Alerts`:           `alerts` -> `realtime` -> `default`
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeedAuthConfig {
+    /// Fallback headers for any endpoint without a more specific section.
+    #[serde(default)]
+    pub default: HeaderAuthConfig,
+    /// Headers specifically for `static_url`.
+    #[serde(rename = "static", default)]
+    pub static_feed: Option<HeaderAuthConfig>,
+    /// Shared headers for all GTFS-RT URLs unless overridden per-feed below.
+    #[serde(default)]
+    pub realtime: Option<HeaderAuthConfig>,
+    /// Headers specifically for `trip_updates_url`.
+    #[serde(default)]
+    pub trip_updates: Option<HeaderAuthConfig>,
+    /// Headers specifically for `vehicle_pos_url`.
+    #[serde(default)]
+    pub vehicle_positions: Option<HeaderAuthConfig>,
+    /// Headers specifically for `alerts_url`.
+    #[serde(default)]
+    pub alerts: Option<HeaderAuthConfig>,
+}
+
+impl FeedAuthConfig {
+    /// Returns the `HeaderAuthConfig` applicable to a specific feed URL.
+    pub fn for_endpoint(&self, endpoint: FeedEndpoint) -> &HeaderAuthConfig {
+        match endpoint {
+            FeedEndpoint::Static => self.static_feed.as_ref().unwrap_or(&self.default),
+            FeedEndpoint::TripUpdates => self
+                .trip_updates
+                .as_ref()
+                .or(self.realtime.as_ref())
+                .unwrap_or(&self.default),
+            FeedEndpoint::VehiclePositions => self
+                .vehicle_positions
+                .as_ref()
+                .or(self.realtime.as_ref())
+                .unwrap_or(&self.default),
+            FeedEndpoint::Alerts => self
+                .alerts
+                .as_ref()
+                .or(self.realtime.as_ref())
+                .unwrap_or(&self.default),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -56,8 +118,18 @@ impl SecretResolver {
         }
     }
 
-    /// Resolves a feed's `auth_headers` config into a `reqwest::header::HeaderMap`.
-    /// Secret headers are marked sensitive so they are redacted in HTTP/debug logs.
+    /// Convenience helper to resolve headers directly from a `FeedAuthConfig` for a given endpoint.
+    #[allow(dead_code)]
+    pub async fn resolve_for_endpoint(
+        &self,
+        cfg: &FeedAuthConfig,
+        endpoint: FeedEndpoint,
+    ) -> Result<HeaderMap> {
+        self.resolve_headers(cfg.for_endpoint(endpoint)).await
+    }
+
+    /// Resolves a `HeaderAuthConfig` into a `reqwest::header::HeaderMap`.
+    /// Secret headers (`env` and `file`) are marked sensitive so they are redacted in HTTP/debug logs.
     pub async fn resolve_headers(&self, cfg: &HeaderAuthConfig) -> Result<HeaderMap> {
         let mut headers = HeaderMap::with_capacity(cfg.len());
 
@@ -117,11 +189,13 @@ impl SecretResolver {
             anyhow!("feed requires file secret '{name}', but SECRETS_DIR is not configured")
         })?;
 
-        // Strictly reject path traversal (e.g. "../etc/passwd" or "/etc/shadow")
+        // Strictly reject path traversal (e.g., "../etc/passwd" or "/etc/shadow")
         let mut comps = Path::new(name).components();
         match (comps.next(), comps.next()) {
             (Some(Component::Normal(_)), None) => {}
-            _ => bail!("invalid secret filename '{name}': must be a plain filename without path separators"),
+            _ => bail!(
+                "invalid secret filename '{name}': must be a plain filename without path separators"
+            ),
         }
 
         let full_path = dir.join(name);
@@ -129,7 +203,7 @@ impl SecretResolver {
             .await
             .with_context(|| format!("reading secret file '{}'", full_path.display()))?;
 
-        // Secret managers commonly append a trailing newline; strip it so HeaderValue accepts it.
+        // Strip trailing newline commonly appended by Docker/K8s/systemd secret files.
         let trimmed = content.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             bail!("secret file '{}' is empty", full_path.display());
@@ -168,7 +242,7 @@ mod tests {
 
     #[tokio::test]
     async fn resolves_env_secret_and_marks_sensitive() {
-        std::env::set_var("GTFS_SECRET_TEST_FEED_KEY", "super-secret-123\n");
+        std::env::set_var("GTFS_SECRET_AUTH_UNIT_TEST_KEY", "super-secret-123\n");
         let resolver = SecretResolver {
             env_prefix: "GTFS_SECRET_".into(),
             secrets_dir: None,
@@ -177,7 +251,7 @@ mod tests {
         cfg.insert(
             "Authorization".into(),
             HeaderSource::Env {
-                name: "TEST_FEED_KEY".into(),
+                name: "AUTH_UNIT_TEST_KEY".into(),
                 prefix: Some("Bearer ".into()),
             },
         );
@@ -186,5 +260,31 @@ mod tests {
         let val = headers.get("authorization").unwrap();
         assert!(val.is_sensitive());
         assert_eq!(val.to_str().unwrap(), "Bearer super-secret-123");
+    }
+
+    #[test]
+    fn endpoint_precedence_and_override() {
+        let cfg: FeedAuthConfig = serde_json::from_str(
+            r#"{
+                "realtime": { "x-api-key": { "type": "env", "name": "RT_KEY" } },
+                "alerts": {}
+            }"#,
+        )
+        .unwrap();
+
+        assert!(cfg.for_endpoint(FeedEndpoint::Static).is_empty());
+        assert!(cfg.for_endpoint(FeedEndpoint::TripUpdates).contains_key("x-api-key"));
+        assert!(cfg.for_endpoint(FeedEndpoint::VehiclePositions).contains_key("x-api-key"));
+        assert!(cfg.for_endpoint(FeedEndpoint::Alerts).is_empty());
+    }
+
+    #[test]
+    fn rejects_unknown_endpoint_key_typos() {
+        let res: std::result::Result<FeedAuthConfig, _> = serde_json::from_str(
+            r#"{
+                "trip_update": { "x-api-key": { "type": "env", "name": "RT_KEY" } }
+            }"#,
+        );
+        assert!(res.is_err());
     }
 }

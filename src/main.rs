@@ -2,7 +2,7 @@ mod auth;
 mod gtfs_csv;
 mod importer;
 
-use auth::{HeaderAuthConfig, SecretResolver};
+use auth::{FeedAuthConfig, FeedEndpoint, SecretResolver};
 use anyhow::Result;
 use importer::{FeedConfig, StaticImporter};
 use std::time::Duration;
@@ -72,13 +72,13 @@ async fn load_active_feeds(pg: &tokio_postgres::Client) -> Result<Vec<FeedConfig
     Ok(rows
         .into_iter()
         .map(|r| {
-            let Json(auth_headers): Json<HeaderAuthConfig> = r.get(4);
+            let Json(auth_cfg): Json<FeedAuthConfig> = r.get(4);
             FeedConfig {
                 feed_id: r.get(0),
                 slug: r.get(1),
                 static_url: r.get(2),
                 static_etag: r.get(3),
-                auth_headers,
+                auth_headers: auth_cfg.for_endpoint(FeedEndpoint::Static).clone(),
             }
         })
         .collect())
