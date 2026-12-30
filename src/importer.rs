@@ -6,7 +6,6 @@ use chrono::{NaiveDate, Utc};
 use futures_util::{pin_mut, SinkExt, StreamExt};
 use reqwest::header::{ETAG, IF_NONE_MATCH};
 use reqwest::StatusCode;
-use serde::Serialize;
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -460,18 +459,19 @@ impl StaticImporter {
                 })?;
 
                 if csv_out.get_ref().len() >= COPY_CHUNK_BYTES {
-                    csv_out.flush()?;
-                    let chunk = std::mem::replace(
-                        csv_out.get_mut(),
-                        Vec::with_capacity(COPY_CHUNK_BYTES + 4096),
+                    let old_writer = std::mem::replace(
+                        &mut csv_out,
+                        csv::WriterBuilder::new()
+                            .has_headers(false)
+                            .from_writer(Vec::with_capacity(COPY_CHUNK_BYTES + 4096)),
                     );
+                    let chunk = old_writer.into_inner().map_err(|e| e.into_error())?;
                     if tx.blocking_send(Ok(Bytes::from(chunk))).is_err() {
                         return Ok(()); // Consumer aborted
                     }
                 }
             }
 
-            csv_out.flush()?;
             let tail = csv_out.into_inner()?;
             if !tail.is_empty() {
                 let _ = tx.blocking_send(Ok(Bytes::from(tail)));
