@@ -25,10 +25,10 @@ Insert feed configurations into `meta.feeds`:
 ```sql
 INSERT INTO meta.feeds (slug, city, timezone, static_url)
 VALUES (
-    'helsinki-hsl',
-    'Helsinki',
+    'tampere',
+    'Tampere',
     'Europe/Helsinki',
-    'https://infopalvelut.storage.hsldev.com/gtfs/hsl.zip'
+    'https://api.digitransit.fi/routing-data/v3/waltti/tampere-gtfs.zip'
 );
 ```
 
@@ -86,7 +86,7 @@ Feeds requiring API keys or Bearer tokens are configured using secret indirectio
    ```sql
    UPDATE meta.feeds
    SET auth_headers = '{
-     "Authorization": { "type": "file", "name": "waltti_token", "prefix": "Basic " }
+     "digitransit-subscription-key": { "type": "file", "name": "digitransit_sub_key" }
    }'::jsonb
    WHERE slug = 'tampere';
    ```
