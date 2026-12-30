@@ -69,29 +69,56 @@ RUST_LOG="gtfs_static_importer=info" \
 
 ## Authenticated Feeds (Custom Headers & Tokens)
 
-Feeds requiring API keys or Bearer tokens are configured using secret indirection via the `meta.feeds.auth_headers` JSONB column. Raw tokens are never stored in PostgreSQL.
+Feeds requiring API keys or Bearer tokens are configured via secret indirection in the `meta.feeds.auth_headers` JSONB column. Raw tokens are never stored in PostgreSQL.
 
-### Supported Header Sources
+### Per-URL Scoping & Precedence
 
-| `type`  | Fields                        | Description                                                                                                               |
-| :------ | :---------------------------- | :------------------------------------------------------------------------------------------------------------------------ |
-| `env`   | `name`, `prefix` _(optional)_ | Reads from env var `GTFS_SECRET_<name>` (`name` must match `[A-Z0-9_]+`).                                                 |
-| `file`  | `name`, `prefix` _(optional)_ | Reads a single filename inside `SECRETS_DIR` (e.g., `/run/secrets/<name>`). Trailing newlines are stripped automatically. |
-| `plain` | `value`                       | Static non-secret header (e.g., `Accept-Language`). Do not store tokens here.                                             |
+`auth_headers` is scoped by endpoint so static and realtime URLs can have independent credentials (or no credentials at all). Unknown keys are rejected at startup to prevent silent typos.
 
-### Configuration Example
+| Key                 | Applies To                                                                           |
+| :------------------ | :----------------------------------------------------------------------------------- |
+| `default`           | Fallback for any endpoint without a more specific section                            |
+| `static`            | `static_url`                                                                         |
+| `realtime`          | Shared fallback for all GTFS-RT URLs (`trip_updates`, `vehicle_positions`, `alerts`) |
+| `trip_updates`      | `trip_updates_url`                                                                   |
+| `vehicle_positions` | `vehicle_pos_url`                                                                    |
+| `alerts`            | `alerts_url`                                                                         |
 
-1. Register the header mapping in PostgreSQL:
+Resolution order (most specific wins):
 
-   ```sql
-   UPDATE meta.feeds
-   SET auth_headers = '{
-     "digitransit-subscription-key": { "type": "file", "name": "digitransit_sub_key" }
-   }'::jsonb
-   WHERE slug = 'tampere';
-   ```
+- **Static:** `static` → `default`
+- **TripUpdates:** `trip_updates` → `realtime` → `default`
+- **VehiclePositions:** `vehicle_positions` → `realtime` → `default`
+- **ServiceAlerts:** `alerts` → `realtime` → `default`
 
-2. Supply the secrets via environment variables and/or mounted secret files at runtime:
+> Setting an endpoint to `{}` explicitly sends **no headers** (useful for opting one public URL out of `realtime` or `default`).
+
+### Header Value Sources
+
+| `type`  | Fields                        | Description                                                                                                              |
+| :------ | :---------------------------- | :----------------------------------------------------------------------------------------------------------------------- |
+| `env`   | `name`, `prefix` _(optional)_ | Reads env var `GTFS_SECRET_<name>` (`name` must match `[A-Z0-9_]+`).                                                     |
+| `file`  | `name`, `prefix` _(optional)_ | Reads a plain filename inside `SECRETS_DIR` (e.g., `/run/secrets/<name>`). Trailing newlines are stripped automatically. |
+| `plain` | `value`                       | Static non-secret header (e.g., `Accept-Language`). Do not store tokens here.                                            |
+
+### Examples
+
+For Nysse in Tampere, use Digitransit key for static feed + Waltti token for all realtime feeds:
+
+```sql
+UPDATE meta.feeds
+SET auth_headers = '{
+  "static": {
+    "digitransit-subscription-key": { "type": "file", "name": "digitransit_key" }
+  },
+  "realtime": {
+    "Authorization": { "type": "file", "name": "waltti_token", "prefix": "Basic " }
+  }
+}'::jsonb
+WHERE slug = 'tampere';
+```
+
+Supplying secrets at runtime:
 
 ```bash
 DATABASE_URL="postgres://postgres:postgres@localhost:5432/gtfs" \
