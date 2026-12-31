@@ -32,6 +32,19 @@ VALUES (
 );
 ```
 
+And for example, HSL feeds require the use of composite trip matching:
+
+```sql
+INSERT INTO meta.feeds (slug, city, timezone, static_url, trip_key_mode)
+VALUES (
+    'hsl',
+    'Helsinki',
+    'Europe/Helsinki',
+    'https://infopalvelut.storage.hsldev.com/gtfs/hsl.zip',
+    'composite'
+);
+```
+
 ### 3. Run the Importer
 
 Build in release mode:

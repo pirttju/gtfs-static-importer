@@ -390,6 +390,27 @@ impl StaticImporter {
         )
         .await?;
 
+        // Populate trips.start_time_sec from each trip's first stop_time (used for composite RT matching)
+        let trips_stg = Self::staging_name("trips", feed_id, version);
+        let st_stg = Self::staging_name("stop_times", feed_id, version);
+        pg.execute(
+            &format!(
+                "UPDATE gtfs_static.{trips_stg} t
+                SET start_time_sec = fs.start_sec
+                FROM (
+                    SELECT DISTINCT ON (trip_id)
+                            trip_id,
+                            COALESCE(departure_sec, arrival_sec) AS start_sec
+                    FROM gtfs_static.{st_stg}
+                    ORDER BY trip_id, stop_sequence ASC
+                ) fs
+                WHERE t.trip_id = fs.trip_id"
+            ),
+            &[],
+        )
+        .await
+        .context("populating trips.start_time_sec")?;
+
         // Read optional feed_info.txt for validity dates
         let validity = Self::read_feed_info_dates(zip_path)?;
 
@@ -536,6 +557,9 @@ impl StaticImporter {
             ALTER TABLE gtfs_static.{trips} ADD PRIMARY KEY (feed_id, trip_id);
             CREATE INDEX idx_{trips}_route ON gtfs_static.{trips} (feed_id, route_id);
             CREATE INDEX idx_{trips}_block ON gtfs_static.{trips} (feed_id, block_id) WHERE block_id IS NOT NULL;
+            CREATE INDEX idx_{trips}_composite
+                ON gtfs_static.{trips} (feed_id, route_id, COALESCE(direction_id, -1), start_time_sec)
+                WHERE start_time_sec IS NOT NULL;
 
             ALTER TABLE gtfs_static.{stop_times} ADD PRIMARY KEY (feed_id, trip_id, stop_sequence);
             CREATE INDEX idx_{stop_times}_stop_dep ON gtfs_static.{stop_times} (feed_id, stop_id, departure_sec);
