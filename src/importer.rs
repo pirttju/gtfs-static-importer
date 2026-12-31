@@ -601,14 +601,14 @@ impl StaticImporter {
             // Find currently attached partition (if any) for this feed_id
             let existing: Option<String> = tx
                 .query_opt(
-                    "SELECT c.relname
-                     FROM pg_inherits i
-                     JOIN pg_class c ON c.oid = i.inhrelid
-                     JOIN pg_class p ON p.oid = i.inhparent
-                     JOIN pg_namespace n ON n.oid = p.relnamespace
-                     WHERE n.nspname = 'gtfs_static'
-                       AND p.relname = $1
-                       AND pg_get_expr(c.relpartbound, c.oid) = format('FOR VALUES IN (%s)', $2::text)",
+                    r#"SELECT c.relname
+                    FROM pg_inherits i
+                    JOIN pg_class c ON c.oid = i.inhrelid
+                    JOIN pg_class p ON p.oid = i.inhparent
+                    JOIN pg_namespace n ON n.oid = p.relnamespace
+                    WHERE n.nspname = 'gtfs_static'
+                        AND p.relname = $1
+                        AND pg_get_expr(c.relpartbound, c.oid) ~ format('^FOR VALUES IN \(''?%s''?(::smallint)?\)$', $2::smallint)"#,
                     &[&table, &feed_id],
                 )
                 .await?
