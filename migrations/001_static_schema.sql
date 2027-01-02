@@ -13,14 +13,15 @@ CREATE TABLE IF NOT EXISTS meta.feeds (
     trip_updates_url           TEXT,
     vehicle_pos_url            TEXT,
     alerts_url                 TEXT,
-    trip_updates_interval_secs INTEGER DEFAULT 60,
-    vehicle_pos_interval_secs  INTEGER DEFAULT 15,
-    alerts_interval_secs       INTEGER DEFAULT 300,
     is_active                  BOOLEAN NOT NULL DEFAULT TRUE,
     static_etag                TEXT,
     static_last_synced         TIMESTAMPTZ,
     static_valid_from          DATE,
-    static_valid_until         DATE
+    static_valid_until         DATE,
+    trip_key_mode              TEXT NOT NULL DEFAULT 'trip_id' CHECK (trip_key_mode IN ('trip_id', 'composite'),
+    trip_updates_interval_secs INTEGER DEFAULT 60,
+    vehicle_pos_interval_secs  INTEGER DEFAULT 15,
+    alerts_interval_secs       INTEGER DEFAULT 300
 );
 
 -- All static tables are LIST-partitioned by feed_id for atomic zero-bloat swaps
@@ -103,6 +104,7 @@ CREATE TABLE IF NOT EXISTS gtfs_static.trips (
     shape_id              TEXT,
     wheelchair_accessible SMALLINT,
     bikes_allowed         SMALLINT,
+    start_time_sec        INTEGER,
     PRIMARY KEY (feed_id, trip_id)
 ) PARTITION BY LIST (feed_id);
 
