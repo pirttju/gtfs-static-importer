@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS meta.feeds (
     static_last_synced         TIMESTAMPTZ,
     static_valid_from          DATE,
     static_valid_until         DATE,
-    trip_key_mode              TEXT NOT NULL DEFAULT 'trip_id' CHECK (trip_key_mode IN ('trip_id', 'composite'),
+    trip_key_mode              TEXT NOT NULL DEFAULT 'trip_id' CHECK (trip_key_mode IN ('trip_id', 'composite')),
     trip_updates_interval_secs INTEGER DEFAULT 60,
     vehicle_pos_interval_secs  INTEGER DEFAULT 15,
     alerts_interval_secs       INTEGER DEFAULT 300
