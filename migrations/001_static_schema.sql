@@ -4,20 +4,23 @@ CREATE SCHEMA IF NOT EXISTS meta;
 CREATE SCHEMA IF NOT EXISTS gtfs_static;
 
 CREATE TABLE IF NOT EXISTS meta.feeds (
-    feed_id             SMALLINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    slug                TEXT UNIQUE NOT NULL,
-    city                TEXT NOT NULL,
-    timezone            TEXT NOT NULL,
-    static_url          TEXT NOT NULL,
-    auth_headers        JSONB NOT NULL DEFAULT '{}'::jsonb,
-    trip_updates_url    TEXT,
-    vehicle_pos_url     TEXT,
-    alerts_url          TEXT,
-    is_active           BOOLEAN NOT NULL DEFAULT TRUE,
-    static_etag         TEXT,
-    static_last_synced  TIMESTAMPTZ,
-    static_valid_from   DATE,
-    static_valid_until  DATE
+    feed_id                    SMALLINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    slug                       TEXT UNIQUE NOT NULL,
+    city                       TEXT NOT NULL,
+    timezone                   TEXT NOT NULL,
+    static_url                 TEXT NOT NULL,
+    auth_headers               JSONB NOT NULL DEFAULT '{}'::jsonb,
+    trip_updates_url           TEXT,
+    vehicle_pos_url            TEXT,
+    alerts_url                 TEXT,
+    trip_updates_interval_secs INTEGER DEFAULT 60,
+    vehicle_pos_interval_secs  INTEGER DEFAULT 15,
+    alerts_interval_secs       INTEGER DEFAULT 300,
+    is_active                  BOOLEAN NOT NULL DEFAULT TRUE,
+    static_etag                TEXT,
+    static_last_synced         TIMESTAMPTZ,
+    static_valid_from          DATE,
+    static_valid_until         DATE
 );
 
 -- All static tables are LIST-partitioned by feed_id for atomic zero-bloat swaps
